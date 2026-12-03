@@ -269,3 +269,6 @@ create policy "party chat for members" on public.messages for select
 -- users, taste_profiles, artist_tags, follows, now_playing, conversations,
 -- reports, blocks, party_members, request_votes: no anon/authenticated policies
 -- (server-only access).
+
+-- Make the new tables visible to the Supabase API right away.
+notify pgrst, 'reload schema';
