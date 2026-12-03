@@ -120,7 +120,7 @@ export default async function Home() {
       <Card className="p-5">
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-muted">Coming soon</p>
         <p className="mt-2 text-sm text-muted">
-          <Link href="/player?demo=1" className="text-white underline">Preview the lyric styles</Link>. Live &ldquo;Listening now&rdquo; from your twin and friends, listening parties and the live party map are on the way.
+          Live &ldquo;Listening now&rdquo; from your twin and friends, listening parties and the live party map are on the way.
         </p>
       </Card>
     </div>

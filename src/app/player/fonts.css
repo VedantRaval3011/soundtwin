@@ -1,0 +1,19 @@
+/* Self-hosted lyric fonts (bundled with the app, so they always load). */
+@import "@fontsource/anton/400.css";
+@import "@fontsource/archivo-black/400.css";
+@import "@fontsource/bungee/400.css";
+@import "@fontsource/kalam/400.css";
+@import "@fontsource/kalam/700.css";
+@import "@fontsource/montserrat/800.css";
+@import "@fontsource/montserrat/900.css";
+@import "@fontsource/bebas-neue/400.css";
+@import "@fontsource/permanent-marker/400.css";
+@import "@fontsource/playfair-display/700-italic.css";
+@import "@fontsource/playfair-display/800-italic.css";
+@import "@fontsource/space-mono/400.css";
+@import "@fontsource/space-mono/700.css";
+@import "@fontsource/plus-jakarta-sans/600.css";
+@import "@fontsource/plus-jakarta-sans/700.css";
+@import "@fontsource/plus-jakarta-sans/800.css";
+@import "@fontsource/rubik-mono-one/400.css";
+@import "@fontsource/caveat-brush/400.css";

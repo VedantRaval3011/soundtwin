@@ -11,12 +11,17 @@ type NP = {
   track: { name: string; artist: string; album: string | null; image: string | null } | null;
   startedAt: number | null;
   durationMs: number;
-  startSource: "chain" | "detected" | null;
+  startSource: "spotify" | "chain" | "detected" | null;
+  paused?: boolean;
+  progressMs?: number | null;
+  source?: "spotify" | "lastfm";
+  spotify?: "connected" | "available" | "off";
+  spotifyError?: string;
   serverNow: number;
 };
 type Lyrics = { found: boolean; instrumental: boolean; synced: LyricLine[] | null; plain: string[] | null; duration: number | null };
 
-const POLL_MS = 8000;
+const POLL_MS = 5000;
 const LS_TPL = "st_player_template";
 const LS_SHUFFLE = "st_player_shuffle";
 
@@ -82,7 +87,12 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
       const j = await r.json();
       if (!r.ok) throw new Error(j.error ?? "Couldn't load");
       skew.current = j.serverNow - Date.now();
-      setNp(j);
+      // Ignore tiny start-time jitter between polls so lyrics don't twitch.
+      setNp((prev) =>
+        prev?.track && j.track && prev.track.name === j.track.name && prev.track.artist === j.track.artist && !j.paused && !prev.paused && prev.startedAt && j.startedAt && Math.abs(prev.startedAt - j.startedAt) < 700
+          ? { ...j, startedAt: prev.startedAt }
+          : j,
+      );
       setNpError(null);
     } catch (e) {
       setNpError(e instanceof Error ? e.message : "Couldn't reach Last.fm");
@@ -183,6 +193,7 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
 
   let pos = 0;
   if (demo) pos = ((Date.now() - demoStart.current) / 1000 + offset) % DEMO_LOOP;
+  else if (np?.live && np.paused && np.progressMs != null) pos = np.progressMs / 1000 + offset;
   else if (np?.live && np.startedAt) pos = (Date.now() + skew.current - np.startedAt) / 1000 + offset;
 
   const idx = activeIndex(lines, pos);
@@ -235,16 +246,18 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
           if (controls) setControls(false);
           else poke();
         }}>
-        <div className="mx-auto h-full w-full max-w-[1100px]" style={{ containerType: "inline-size" }}>
+        <div className="relative h-full w-full">
           {np?.track ? (
-            showTitle ? (
-              <>
+            <>
+              {/* Title card and lyrics cross-fade into each other. */}
+              <div className="st-layer absolute inset-0" data-on={showTitle ? "true" : "false"}>
                 {tpl.fullBleed && artSrc && (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={artSrc} alt="" className="st-kenburns absolute inset-0 h-full w-full object-cover opacity-50" style={{ filter: "blur(24px) saturate(1.3)" }} />
                 )}
-                <div className="relative h-full" style={{ containerType: "inline-size" }}>
+                <div className="relative mx-auto h-full max-w-[1100px]" style={{ containerType: "inline-size" }}>
                   <TitleCard
+                    key={`${trackKey}-${tpl.id}`}
                     title={np.track.name}
                     artist={np.track.artist}
                     family={tpl.title.family}
@@ -255,10 +268,15 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
                     sub={subtitle}
                   />
                 </div>
-              </>
-            ) : (
-              tpl.Render({ lines, idx, pos, track: np.track, palette, artSrc, onLineTap: controls && tpl.tapSync ? syncToLine : undefined })
-            )
+              </div>
+              {lines.length > 0 && (
+                <div className="st-layer absolute inset-0" data-on={showTitle ? "false" : "true"}>
+                  <div className={`h-full ${tpl.fullBleed ? "w-full" : "mx-auto max-w-[1100px]"}`} style={{ containerType: "inline-size" }}>
+                    {tpl.Render({ lines, idx, pos, track: np.track, palette, artSrc, onLineTap: controls && tpl.tapSync ? syncToLine : undefined })}
+                  </div>
+                </div>
+              )}
+            </>
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
               {npError ? (
@@ -289,7 +307,8 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
             <>
               <p className="flex items-center justify-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-white/70">
                 {np.live && <span className="live-dot inline-block h-1.5 w-1.5" />}
-                {demo ? "Demo" : np.live ? "Playing now" : "Last played"}
+                {demo ? "Demo" : np.live ? (np.paused ? "Paused" : "Playing now") : "Last played"}
+                {np.source === "spotify" && <span className="ml-1 rounded-full bg-[#2BE07A]/20 px-1.5 py-px text-[9px] text-[#2BE07A]">Spotify sync</span>}
               </p>
               <p className="truncate text-sm font-semibold">
                 {np.track.name} · {np.track.artist}
@@ -297,6 +316,11 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
             </>
           )}
         </div>
+        {np?.spotify === "available" && (
+          <a href="/api/auth/spotify/start?next=/player" className="hidden h-10 items-center rounded-full bg-white px-3.5 text-xs font-bold text-black sm:flex">
+            Connect Spotify
+          </a>
+        )}
         <button onClick={fullscreen} aria-label="Full screen" className="hidden h-10 w-10 items-center justify-center rounded-full bg-black/30 backdrop-blur sm:flex">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
@@ -330,8 +354,14 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
                 + 0.5s
               </button>
             </div>
+            {np.spotify === "available" && np.source !== "spotify" && (
+              <a href="/api/auth/spotify/start?next=/player" className="rounded-full bg-white px-4 py-1.5 text-xs font-bold text-black">
+                Connect Spotify for exact sync
+              </a>
+            )}
+            {np.spotifyError && <p className="text-center text-[11px] text-pink">{np.spotifyError}</p>}
             <p className="text-center text-[11px] text-white/55">
-              {!lyrics?.synced ? "These lyrics aren't timed, so they scroll at an estimated pace." : tpl.tapSync ? "Out of sync? Tap the line you're hearing." : "Out of sync? Nudge it with the buttons."}
+              {np.source === "spotify" && lyrics?.synced ? "Synced with your Spotify playback." : !lyrics?.synced ? "These lyrics aren't timed, so they scroll at an estimated pace." : tpl.tapSync ? "Out of sync? Tap the line you're hearing." : "Out of sync? Nudge it with the buttons."}
             </p>
           </div>
         </div>
@@ -383,7 +413,7 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
                 </div>
               </section>
             ))}
-            <p className="text-center text-[11px] text-white/40">Lyrics from LRCLIB · timing is estimated from Last.fm</p>
+            <p className="text-center text-[11px] text-white/40">Lyrics from LRCLIB · timing from {np?.source === "spotify" ? "Spotify" : "Last.fm (estimated)"}</p>
           </div>
         </div>
       )}

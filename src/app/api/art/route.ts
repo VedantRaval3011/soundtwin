@@ -3,11 +3,11 @@ import { error } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
-const ALLOWED = [/^lastfm\.freetls\.fastly\.net$/, /^lastfm-img\d*\.akamaized\.net$/, /(^|\.)last\.fm$/];
+const ALLOWED = [/^i\.scdn\.co$/, /^lastfm\.freetls\.fastly\.net$/, /^lastfm-img\d*\.akamaized\.net$/, /(^|\.)last\.fm$/];
 
 /**
  * Same-origin copy of Last.fm album art, so the player can read its colours
- * from a <canvas> (cross-origin images can't be read). Only Last.fm hosts.
+ * from a <canvas> (cross-origin images can't be read). Only Last.fm and Spotify image hosts.
  */
 export async function GET(req: NextRequest) {
   const raw = req.nextUrl.searchParams.get("u") ?? "";

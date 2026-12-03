@@ -81,6 +81,12 @@ export type FocusCfg = {
   otherStyle?: (p: Palette) => CSSProperties;
   className?: string;
   pad?: string;
+  /** Animation class played on the line that just became active. */
+  enter?: string;
+  /** Animation class played on the line that just finished. Hiding exits (ending at opacity 0) keep it hidden. */
+  exit?: string;
+  /** Reveal the active line from behind a mask (slides up). */
+  mask?: boolean;
 };
 
 export function FocusList({ cfg, lines, idx, pos, palette, onLineTap }: EngineProps & { cfg: FocusCfg }) {
@@ -134,7 +140,8 @@ export function FocusList({ cfg, lines, idx, pos, palette, onLineTap }: EnginePr
         {lines.map((line, i) => {
           const d = i - a;
           const dist = Math.abs(d);
-          const visible = d < 0 ? -d <= before : d <= after;
+          const exiting = d === -1 && !!cfg.exit && idx >= 0;
+          const visible = exiting || (d < 0 ? -d <= before : d <= after);
           const isActive = i === idx;
           const zoom = isActive ? 1 : d < 0 ? (cfg.prevZoom ?? 1) : (cfg.nextZoom ?? 1);
           const blur = isActive ? 0 : Math.min(9, Math.max(0, dist - 1) * (cfg.blurStep ?? 1.4) + (dist >= 1 ? (cfg.blurStep ?? 1.4) * 0.35 : 0));
@@ -157,13 +164,32 @@ export function FocusList({ cfg, lines, idx, pos, palette, onLineTap }: EnginePr
                 ...(isActive ? cfg.activeStyle?.(palette) : cfg.otherStyle?.(palette)),
               }}
             >
-              {isActive && cfg.sweep ? <SweepText line={line} next={nextT(lines, i)} pos={pos} on={on} off={off} /> : line.text || "♪"}
+              {isActive ? (
+                <ActiveLine key={`a${i}`} cfg={cfg} line={line} next={nextT(lines, i)} pos={pos} on={on} off={off} />
+              ) : exiting ? (
+                <span key={`x${idx}`} className={`block ${cfg.exit}`}>
+                  {line.text || "♪"}
+                </span>
+              ) : (
+                line.text || "♪"
+              )}
             </div>
           );
         })}
       </div>
     </div>
   );
+}
+
+function ActiveLine({ cfg, line, next, pos, on, off }: { cfg: FocusCfg; line: LyricLine; next?: number; pos: number; on: string; off: string }) {
+  const body = cfg.sweep && line.text ? <SweepText line={line} next={next} pos={pos} on={on} off={off} /> : line.text || "♪";
+  if (cfg.mask)
+    return (
+      <span className="block overflow-hidden pb-[0.06em]">
+        <span className="fx-mask">{body}</span>
+      </span>
+    );
+  return <span className={`block ${cfg.enter ?? ""}`}>{body}</span>;
 }
 
 /* ───────────────────────── Stacked words ───────────────────────── */
@@ -179,8 +205,14 @@ export type StackCfg = {
   maxSize?: string;
   lineHeight?: number;
   style?: (p: Palette) => CSSProperties;
-  pending?: number; // opacity of words not sung yet
-  rotate?: boolean;
+  /** Opacity of words not sung yet (0 = they appear as they're sung). */
+  pending?: number;
+  /** Animation for each word as it's sung. */
+  wordIn?: string;
+  /** Animation for the outgoing line; can depend on its alignment. */
+  exit?: (mode: "left" | "right" | "center") => string;
+  /** Tilt rows slightly, alternating. */
+  tilt?: number;
 };
 
 function rows(words: LyricWord[], max: number): LyricWord[][] {
@@ -201,50 +233,74 @@ function rows(words: LyricWord[], max: number): LyricWord[][] {
   return out;
 }
 
+const EXIT_MS = 650;
+
 export function StackWords({ cfg, lines, idx, pos, palette }: EngineProps & { cfg: StackCfg }) {
-  const line = lines[idx];
-  const words = useMemo(() => (line ? wordTimes(line, nextT(lines, idx)) : []), [line, lines, idx]);
-  if (!line || !line.text) return null;
-  const rs = rows(words, cfg.rowChars);
-  const longest = Math.max(...rs.map((r) => r.map((w) => w.text).join(" ").length), 3);
-  const fontSize = `min(${(86 / (longest * (cfg.charW ?? 0.62))).toFixed(1)}cqw, ${cfg.maxSize ?? "30cqw"})`;
-  const mode = cfg.align === "alternate" ? (["left", "right", "center"] as const)[idx % 3] : cfg.align === "drift" ? (["center", "left"] as const)[idx % 2] : cfg.align;
-  const justify = mode === "left" ? "flex-start" : mode === "right" ? "flex-end" : "center";
-  return (
-    <div className="flex h-full w-full items-center px-[7cqw]" style={{ containerType: "inline-size" }}>
-      <div key={idx} className="st-stack-in flex w-full flex-col" style={{ alignItems: justify, textAlign: mode, transform: cfg.rotate ? `rotate(${idx % 2 ? 2 : -2}deg)` : undefined }}>
-        {rs.map((r, ri) => (
-          <div
-            key={ri}
-            style={{
-              fontFamily: cfg.family,
-              fontSize,
-              lineHeight: cfg.lineHeight ?? 1,
-              color: cfg.color(palette),
-              textTransform: cfg.upper ? "uppercase" : undefined,
-              ...cfg.style?.(palette),
-            }}
-          >
-            {r.map((w, wi) => (
-              <span
-                key={wi}
-                className="inline-block transition-all duration-200"
-                style={{ opacity: pos >= w.t ? 1 : (cfg.pending ?? 0.22), transform: pos >= w.t ? "none" : "translateY(0.06em) scale(.96)" }}
-              >
-                {w.text}
-                {wi < r.length - 1 ? " " : ""}
-              </span>
-            ))}
-          </div>
-        ))}
+  // Remember the previous line for a moment so it can animate out.
+  const memo = useRef({ idx, prev: -1, at: 0 });
+  if (memo.current.idx !== idx) memo.current = { idx, prev: memo.current.idx, at: Date.now() };
+  const { prev, at } = memo.current;
+  const outgoing = prev >= 0 && prev !== idx && lines[prev]?.text && Date.now() - at < EXIT_MS ? prev : -1;
+
+  const modeFor = (i: number): "left" | "right" | "center" =>
+    cfg.align === "alternate" ? (["left", "right", "center"] as const)[i % 3] : cfg.align === "drift" ? (["center", "left"] as const)[i % 2] : cfg.align;
+
+  const block = (i: number, leaving: boolean) => {
+    const line = lines[i];
+    if (!line?.text) return null;
+    const words = wordTimes(line, nextT(lines, i));
+    const rs = rows(words, cfg.rowChars);
+    const longest = Math.max(...rs.map((r) => r.map((w) => w.text).join(" ").length), 3);
+    const fontSize = `min(${(86 / (longest * (cfg.charW ?? 0.62))).toFixed(1)}cqw, ${cfg.maxSize ?? "30cqw"})`;
+    const mode = modeFor(i);
+    const justify = mode === "left" ? "flex-start" : mode === "right" ? "flex-end" : "center";
+    return (
+      <div
+        key={`${leaving ? "out" : "in"}-${i}`}
+        className={`absolute inset-0 flex items-center px-[7cqw] ${leaving ? "" : ""}`}
+        style={{ pointerEvents: "none" }}
+      >
+        <div className={`flex w-full flex-col ${leaving ? (cfg.exit?.(mode) ?? "fx-out-fade") : ""}`} style={{ alignItems: justify, textAlign: mode }}>
+          {rs.map((r, ri) => (
+            <div
+              key={ri}
+              style={{
+                fontFamily: cfg.family,
+                fontSize,
+                lineHeight: cfg.lineHeight ?? 1,
+                color: cfg.color(palette),
+                textTransform: cfg.upper ? "uppercase" : undefined,
+                transform: cfg.tilt ? `rotate(${(ri + i) % 2 ? cfg.tilt : -cfg.tilt}deg)` : undefined,
+                ...cfg.style?.(palette),
+              }}
+            >
+              {r.map((w, wi) => {
+                const sung = leaving || pos >= w.t;
+                return (
+                  <span key={wi} className={sung ? (leaving ? "inline-block" : (cfg.wordIn ?? "inline-block")) : "inline-block"} style={sung ? undefined : { opacity: cfg.pending ?? 0 }}>
+                    {w.text}
+                    {wi < r.length - 1 ? "\u00a0" : ""}
+                  </span>
+                );
+              })}
+            </div>
+          ))}
+        </div>
       </div>
+    );
+  };
+
+  return (
+    <div className="relative h-full w-full" style={{ containerType: "inline-size" }}>
+      {outgoing >= 0 && block(outgoing, true)}
+      {idx >= 0 && block(idx, false)}
     </div>
   );
 }
 
 /* ───────────────────────── Word pop (over artwork) ───────────────────────── */
 
-export function WordPop({ lines, idx, pos, artSrc, palette }: EngineProps) {
+export function WordPop({ lines, pos, artSrc, palette }: EngineProps) {
   const all = useMemo(() => {
     const out: (LyricWord & { line: number; end: number })[] = [];
     lines.forEach((l, i) => {
@@ -258,16 +314,25 @@ export function WordPop({ lines, idx, pos, artSrc, palette }: EngineProps) {
 
   let cur = -1;
   for (let i = 0; i < all.length && all[i].t <= pos; i++) cur = i;
-  const showing = cur >= 0 && pos < all[cur].end + 1.5;
-  const w = (k: number) => (cur - k >= 0 && all[cur - k].line >= (all[cur]?.line ?? 0) - 1 ? all[cur - k] : null);
+  const live = cur >= 0 && pos < all[cur].end + 1.5;
   const fx: CSSProperties = {
     fontFamily: "Montserrat, Inter, sans-serif",
     fontWeight: 900,
     color: "#fff",
     textShadow: "-0.035em 0 rgba(255,40,190,.85), 0.035em 0 rgba(30,220,255,.85), 0 0 0.35em rgba(255,255,255,.45)",
-    letterSpacing: "-0.02em",
+    letterSpacing: "-0.03em",
+    lineHeight: 1,
+    whiteSpace: "nowrap",
   };
-  void idx;
+  // Slot 0 = word being sung (huge), 1–2 = previous words drifting up, 3 = leaving.
+  const slots = [
+    { x: 0, y: 10, size: (w: string) => Math.min(26, 76 / Math.max(2.4, w.length * 0.7)), o: 1 },
+    { x: 8, y: -15, size: () => 10, o: 0.85 },
+    { x: -6, y: -30, size: () => 6, o: 0.45 },
+    { x: -10, y: -40, size: () => 4.5, o: 0 },
+  ];
+  const shown = live ? [0, 1, 2, 3].map((k) => ({ k, w: all[cur - k] })).filter((x) => x.w && x.w.line >= all[cur].line - 1) : [];
+
   return (
     <div className="relative h-full w-full overflow-hidden" style={{ containerType: "inline-size" }}>
       {artSrc ? (
@@ -278,25 +343,27 @@ export function WordPop({ lines, idx, pos, artSrc, palette }: EngineProps) {
       )}
       <div className="absolute inset-0" style={{ background: `linear-gradient(160deg, ${palette.vibrant}66, transparent 45%, #3a0cff55)`, mixBlendMode: "screen" }} />
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_30%,rgba(0,0,0,.65))]" />
-      {showing && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <div className="relative w-[80cqw]">
-            {w(2) && (
-              <p className="text-center opacity-50" style={{ ...fx, fontSize: "6cqw", transform: "translateX(-4cqw)" }}>
-                {w(2)!.text}
-              </p>
-            )}
-            {w(1) && (
-              <p className="text-left opacity-85" style={{ ...fx, fontSize: "11cqw", transform: "translateX(6cqw)" }}>
-                {w(1)!.text}
-              </p>
-            )}
-            <p key={cur} className="st-pop text-center" style={{ ...fx, fontSize: `min(${Math.min(30, 80 / Math.max(2.2, all[cur].text.length * 0.62))}cqw, 220px)`, lineHeight: 1 }}>
-              {all[cur].text}
-            </p>
-          </div>
-        </div>
-      )}
+      <div className="absolute inset-0">
+        {shown.map(({ k, w }) => {
+          const s = slots[k];
+          return (
+            <div
+              key={cur - k}
+              className="absolute left-1/2 top-1/2"
+              style={{
+                transform: `translate(-50%, -50%) translate(${s.x}cqw, ${s.y}cqw)`,
+                opacity: s.o,
+                transition: "transform .45s cubic-bezier(.2,.8,.2,1), opacity .45s, font-size .45s cubic-bezier(.2,.8,.2,1), filter .45s",
+                fontSize: `${s.size(w.text)}cqw`,
+                filter: k >= 2 ? "blur(1px)" : undefined,
+                ...fx,
+              }}
+            >
+              <span className={k === 0 ? "st-pop inline-block" : "inline-block"}>{w.text}</span>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

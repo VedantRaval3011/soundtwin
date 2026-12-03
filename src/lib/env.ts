@@ -28,6 +28,15 @@ export const env = {
   get appUrl() {
     return (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, "");
   },
+  get spotifyClientId() {
+    return process.env.SPOTIFY_CLIENT_ID || "";
+  },
+  get spotifyClientSecret() {
+    return process.env.SPOTIFY_CLIENT_SECRET || "";
+  },
+  get spotifyEnabled() {
+    return !!(process.env.SPOTIFY_CLIENT_ID && process.env.SPOTIFY_CLIENT_SECRET);
+  },
   get cronSecret() {
     return process.env.CRON_SECRET || "";
   },

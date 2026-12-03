@@ -114,3 +114,72 @@ h3,
 @media (prefers-reduced-motion: reduce) {
   .st-kenburns, .st-spin, .st-float, .st-blob { animation: none; }
 }
+
+/* ───────── Lyric enter / exit effects ───────── */
+/* Enter (applied to the new active line or word) */
+@keyframes fx-rise { from { opacity: 0; transform: translateY(.35em); filter: blur(6px); } }
+.fx-rise { animation: fx-rise .55s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes fx-lift { from { opacity: .45; transform: scale(.94); transform-origin: left center; } }
+.fx-lift { animation: fx-lift .5s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes fx-mask { from { transform: translateY(105%); } }
+.fx-mask { display: inline-block; animation: fx-mask .55s cubic-bezier(.7,0,.2,1) both; }
+@keyframes fx-bloom { from { opacity: 0; letter-spacing: .14em; filter: blur(10px); } }
+.fx-bloom { animation: fx-bloom .9s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes fx-flicker {
+  0% { opacity: 0; } 8% { opacity: 1; } 12% { opacity: .15; } 20% { opacity: 1; } 26% { opacity: .35; }
+  34% { opacity: 1; } 60% { opacity: .85; } 64% { opacity: 1; } 100% { opacity: 1; }
+}
+.fx-flicker { animation: fx-flicker .9s linear both; }
+@keyframes fx-glitch {
+  0% { opacity: 0; transform: translate(-6px, 0) skewX(-12deg); clip-path: inset(0 0 60% 0); }
+  15% { opacity: 1; transform: translate(5px, 0) skewX(8deg); clip-path: inset(40% 0 0 0); }
+  30% { transform: translate(-3px, 0); clip-path: inset(10% 0 45% 0); }
+  45% { transform: translate(2px, 0) skewX(-4deg); clip-path: inset(55% 0 5% 0); }
+  60% { transform: translate(0, 0); clip-path: inset(0 0 0 0); }
+  70% { transform: translate(-2px, 0); }
+  100% { transform: none; clip-path: inset(0 0 0 0); }
+}
+.fx-glitch { animation: fx-glitch .45s steps(1, end) both; }
+@keyframes fx-slam {
+  0% { opacity: 0; transform: scale(1.9) translateY(-.1em); filter: blur(3px); }
+  55% { opacity: 1; transform: scale(.94); filter: blur(0); }
+  75% { transform: scale(1.04); }
+  100% { transform: scale(1); }
+}
+.fx-slam { display: inline-block; animation: fx-slam .42s cubic-bezier(.2,.8,.3,1) both; }
+@keyframes fx-write { from { clip-path: inset(-20% 100% -20% 0); transform: rotate(-3deg) translateY(.05em); } }
+.fx-write { display: inline-block; animation: fx-write .38s cubic-bezier(.4,.1,.3,1) both; }
+@keyframes fx-type { from { opacity: 0; transform: translateY(.15em); } }
+.fx-type { display: inline-block; animation: fx-type .18s ease-out both; }
+@keyframes fx-zoom { from { opacity: 0; transform: scale(.82); filter: blur(8px); } }
+.fx-zoom { animation: fx-zoom .6s cubic-bezier(.2,.8,.2,1) both; }
+
+/* Exit (applied to the line that just finished) */
+@keyframes fx-out-up { to { opacity: 0; transform: translateY(-.6em); filter: blur(8px); } }
+.fx-out-up { animation: fx-out-up .5s ease-in both; }
+@keyframes fx-out-smudge { to { opacity: 0; transform: scale(1.08) rotate(2deg); filter: blur(12px); } }
+.fx-out-smudge { animation: fx-out-smudge .55s ease-in both; }
+@keyframes fx-out-left { to { opacity: 0; transform: translateX(-35%) skewX(8deg); filter: blur(4px); } }
+.fx-out-left { animation: fx-out-left .45s cubic-bezier(.6,0,.8,.4) both; }
+@keyframes fx-out-right { to { opacity: 0; transform: translateX(35%) skewX(-8deg); filter: blur(4px); } }
+.fx-out-right { animation: fx-out-right .45s cubic-bezier(.6,0,.8,.4) both; }
+@keyframes fx-out-glitch {
+  0% { clip-path: inset(0 0 0 0); } 20% { transform: translate(6px, 0); clip-path: inset(30% 0 40% 0); }
+  40% { transform: translate(-5px, 0); clip-path: inset(70% 0 0 0); } 60% { opacity: .6; clip-path: inset(0 0 80% 0); }
+  100% { opacity: 0; transform: translate(0, 0); clip-path: inset(50% 0 50% 0); }
+}
+.fx-out-glitch { animation: fx-out-glitch .4s steps(1, end) both; }
+@keyframes fx-out-flicker { 0% { opacity: 1; } 20% { opacity: .2; } 30% { opacity: .9; } 45% { opacity: .1; } 55% { opacity: .6; } 100% { opacity: 0; } }
+.fx-out-flicker { animation: fx-out-flicker .6s linear both; }
+@keyframes fx-out-fall { to { opacity: 0; transform: translateY(.8em) scale(.96); filter: blur(10px); } }
+.fx-out-fall { animation: fx-out-fall .5s ease-in both; }
+@keyframes fx-out-fade { to { opacity: 0; filter: blur(6px); } }
+.fx-out-fade { animation: fx-out-fade .5s ease-in both; }
+
+/* Title card cross-fade */
+.st-layer { transition: opacity .7s ease, filter .7s ease, transform .7s ease; }
+.st-layer[data-on="false"] { opacity: 0; filter: blur(14px); transform: scale(1.03); pointer-events: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  [class*="fx-"] { animation-duration: .01s !important; }
+}
