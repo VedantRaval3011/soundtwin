@@ -91,9 +91,14 @@ export default async function Home() {
               <p className="truncate font-semibold">{np.track}</p>
               <p className="truncate text-sm text-muted">{np.artist}</p>
             </div>
-            <a href={spotifySearch(`${np.track} ${np.artist}`)} target="_blank" rel="noreferrer" className="text-sm font-semibold text-muted underline-offset-4 hover:text-white hover:underline">
-              Open in Spotify
-            </a>
+            <div className="flex flex-col items-end gap-1.5">
+              <Link href="/player" className="rounded-full bg-lime px-3.5 py-1.5 text-xs font-bold text-black">
+                Lyrics
+              </Link>
+              <a href={spotifySearch(`${np.track} ${np.artist}`)} target="_blank" rel="noreferrer" className="text-xs text-muted underline-offset-4 hover:text-white hover:underline">
+                Open in Spotify
+              </a>
+            </div>
           </Card>
         </section>
       )}
@@ -115,7 +120,7 @@ export default async function Home() {
       <Card className="p-5">
         <p className="text-xs font-semibold uppercase tracking-[0.2em] text-muted">Coming soon</p>
         <p className="mt-2 text-sm text-muted">
-          Live &ldquo;Listening now&rdquo; from your twin and friends, listening parties and the live party map are on the way.
+          <Link href="/player?demo=1" className="text-white underline">Preview the lyric styles</Link>. Live &ldquo;Listening now&rdquo; from your twin and friends, listening parties and the live party map are on the way.
         </p>
       </Card>
     </div>

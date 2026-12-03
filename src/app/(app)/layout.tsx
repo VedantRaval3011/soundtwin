@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Sidebar, TabBar } from "@/components/Nav";
 import { requireUser } from "@/lib/session";
+import { MiniPlayer } from "@/components/MiniPlayer";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   await requireUser();
@@ -19,6 +20,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </Link>
         </footer>
       </div>
+      <MiniPlayer />
       <TabBar />
     </div>
   );

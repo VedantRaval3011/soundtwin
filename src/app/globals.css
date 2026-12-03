@@ -73,3 +73,44 @@ h3,
 .slide-up {
   animation: slide-up 0.35s ease-out both;
 }
+
+/* ───────── Player animations ───────── */
+@keyframes st-title-in {
+  from { filter: blur(14px); opacity: 0; transform: scale(1.04); }
+}
+.st-title-blur { animation: st-title-in 1.4s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes st-stack-in {
+  from { opacity: 0; transform: translateY(14px) scale(.98); filter: blur(4px); }
+}
+.st-stack-in { animation: st-stack-in .45s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes st-pop {
+  0% { opacity: 0; transform: scale(.6); filter: blur(6px); }
+  60% { opacity: 1; transform: scale(1.06); filter: blur(0); }
+  100% { transform: scale(1); }
+}
+.st-pop { animation: st-pop .32s cubic-bezier(.2,.9,.3,1.2) both; }
+@keyframes st-kenburns {
+  from { transform: scale(1.12) translate(0, 0); }
+  to { transform: scale(1.25) translate(-2%, -2%); }
+}
+.st-kenburns { animation: st-kenburns 24s ease-in-out infinite alternate; }
+@keyframes st-caret { 50% { opacity: 0; } }
+.st-caret { animation: st-caret 1s steps(1) infinite; }
+@keyframes st-spin { to { transform: rotate(360deg); } }
+.st-spin { animation: st-spin 3.6s linear infinite; }
+@keyframes st-float {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(3vmin, -4vmin); }
+}
+.st-float { animation: st-float 14s ease-in-out infinite; }
+@keyframes st-blob {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  33% { transform: translate(8%, 6%) scale(1.08); }
+  66% { transform: translate(-6%, 4%) scale(.94); }
+}
+.st-blob { animation: st-blob 22s ease-in-out infinite; }
+@keyframes st-fade-out { to { opacity: 0; transform: translateY(-6px); } }
+.st-fade-out { animation: st-fade-out 1.2s ease-out 1.5s both; }
+@media (prefers-reduced-motion: reduce) {
+  .st-kenburns, .st-spin, .st-float, .st-blob { animation: none; }
+}

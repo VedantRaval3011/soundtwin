@@ -36,8 +36,7 @@ async function call<T>(
     try {
       const res = await fetch(url, {
         headers: { "User-Agent": "SoundTwin/1.0 (+https://soundtwin.vercel.app)" },
-        cache: opts.revalidate ? "force-cache" : "no-store",
-        next: opts.revalidate ? { revalidate: opts.revalidate } : undefined,
+        ...(opts.revalidate ? { next: { revalidate: opts.revalidate } } : { cache: "no-store" as const }),
       });
       const json = await res.json().catch(() => null);
       if (json?.error) {
@@ -170,4 +169,18 @@ export async function getRecentHistory(user: string, sk?: string, pages = 5): Pr
     if (batch.filter((t) => !t.nowPlaying).length < 200) break;
   }
   return out;
+}
+
+/** Track length (ms, 0 if Last.fm doesn't know), album and artwork. Cached for a week. */
+export async function getTrackInfo(artist: string, track: string): Promise<{ durationMs: number; album: string | null; image: string | null }> {
+  try {
+    const r = await call<{ track: { duration: string; album?: { title: string; image: LfImage[] } } }>(
+      "track.getInfo",
+      { artist, track, autocorrect: "1" },
+      { revalidate: 7 * 86400 },
+    );
+    return { durationMs: Number(r.track?.duration) || 0, album: r.track?.album?.title ?? null, image: pickImage(r.track?.album?.image) };
+  } catch {
+    return { durationMs: 0, album: null, image: null };
+  }
 }
