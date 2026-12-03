@@ -79,6 +79,17 @@ src/components/       logo, nav (tab bar + sidebar), match ring, cards, city pic
 supabase/migrations/  schema with RLS + city seed
 ```
 
+## Lyrics player (`/player`)
+
+Shows what you're playing on your device (from Last.fm) with lyrics from LRCLIB in 14 styles.
+
+- **Timing from your device** is estimated: Last.fm reports the song but not the position, so the start is worked out from the previous scrobble. Tap a line to fix it.
+- **Play here** finds the song on YouTube (`/api/youtube/match`, needs `YOUTUBE_API_KEY`, results cached 24 h) and plays it in a corner tile of exactly 200 × 200 px, YouTube's minimum. Lyrics then follow the video's clock exactly. Minimize pauses the video and hides the tile (YouTube doesn't allow audio from a hidden player).
+- **Open in Spotify** opens the song in Spotify.
+- `/player?demo=1` previews the styles with a made-up song.
+
+Lyrics are copyrighted; showing them publicly at scale needs a licence.
+
 ## Data sources
 
 City data © GeoNames, CC BY 4.0. Listening data via the Last.fm API (non-commercial use; contact Last.fm before charging money).

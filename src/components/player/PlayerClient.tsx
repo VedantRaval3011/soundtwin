@@ -5,20 +5,27 @@ import { activeIndex, inBreak, parseLRC, plainToLines, type LyricLine } from "@/
 import { paletteFromHue, paletteFromImage, paletteFromText, type Palette } from "./palette";
 import { TEMPLATES, templateById, templateForTrack, Grain } from "./templates";
 import { TitleCard } from "./TitleCard";
+import { YtMini, type YtClock, type YtControls, type YtStatus } from "./YtMini";
 
 type NP = {
   live: boolean;
   track: { name: string; artist: string; album: string | null; image: string | null } | null;
   startedAt: number | null;
   durationMs: number;
-  startSource: "spotify" | "chain" | "detected" | null;
-  paused?: boolean;
-  progressMs?: number | null;
-  source?: "spotify" | "lastfm";
-  spotify?: "connected" | "available" | "off";
-  spotifyError?: string;
+  startSource: "chain" | "detected" | null;
   serverNow: number;
 };
+type Track = NonNullable<NP["track"]>;
+/** A song the user chose to play here, on YouTube. */
+type Listen = {
+  track: Track;
+  durationMs: number;
+  video: { id: string; title: string; durationSec: number } | null;
+  status: "searching" | YtStatus;
+  minimized: boolean;
+  error: string | null;
+};
+const keyOf = (t: { name: string; artist: string } | null | undefined) => (t ? `${t.artist}|${t.name}` : "");
 type Lyrics = { found: boolean; instrumental: boolean; synced: LyricLine[] | null; plain: string[] | null; duration: number | null };
 
 const POLL_MS = 5000;
@@ -69,6 +76,9 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
   const skew = useRef(0);
   const demoStart = useRef(0);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [listen, setListen] = useState<Listen | null>(null);
+  const ytClock = useRef<YtClock>({ t: 0, at: 0, playing: false });
+  const ytControls = useRef<YtControls | null>(null);
 
   // Restore saved choices.
   useEffect(() => {
@@ -89,7 +99,7 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
       skew.current = j.serverNow - Date.now();
       // Ignore tiny start-time jitter between polls so lyrics don't twitch.
       setNp((prev) =>
-        prev?.track && j.track && prev.track.name === j.track.name && prev.track.artist === j.track.artist && !j.paused && !prev.paused && prev.startedAt && j.startedAt && Math.abs(prev.startedAt - j.startedAt) < 700
+        prev?.track && j.track && prev.track.name === j.track.name && prev.track.artist === j.track.artist && prev.startedAt && j.startedAt && Math.abs(prev.startedAt - j.startedAt) < 700
           ? { ...j, startedAt: prev.startedAt }
           : j,
       );
@@ -119,18 +129,21 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
     };
   }, [demo, poll]);
 
-  const trackKey = np?.track ? `${np.track.artist}|${np.track.name}` : "";
+  // The song on screen: the one playing here on YouTube, else the one on the user's device.
+  const activeTrack: Track | null = listen?.track ?? np?.track ?? null;
+  const activeDurationMs = listen ? (listen.video?.durationSec ? listen.video.durationSec * 1000 : listen.durationMs) : (np?.durationMs ?? 0);
+  const trackKey = keyOf(activeTrack);
 
   /* ── lyrics + colours when the track changes ── */
   useEffect(() => {
-    if (demo || !np?.track) return;
-    const t = np.track;
+    if (demo || !activeTrack) return;
+    const t = activeTrack;
     setOffset(0);
     setLyrics(null);
     setLyricsLoading(true);
     const q = new URLSearchParams({ track: t.name, artist: t.artist });
     if (t.album) q.set("album", t.album);
-    if (np.durationMs) q.set("duration", String(Math.round(np.durationMs / 1000)));
+    if (activeDurationMs) q.set("duration", String(Math.round(activeDurationMs / 1000)));
     let cancelled = false;
     fetch(`/api/lyrics?${q}`)
       .then((r) => r.json())
@@ -162,14 +175,14 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
 
   /* ── keep the screen on while live ── */
   useEffect(() => {
-    if (!np?.live) return;
+    if (!np?.live && !listen) return;
     let lock: { release: () => Promise<void> } | null = null;
     const nav = navigator as Navigator & { wakeLock?: { request: (t: "screen") => Promise<{ release: () => Promise<void> }> } };
     nav.wakeLock?.request("screen").then((l) => (lock = l)).catch(() => {});
     return () => {
       lock?.release().catch(() => {});
     };
-  }, [np?.live]);
+  }, [np?.live, listen]);
 
   /* ── controls auto-hide ── */
   const poke = useCallback(() => {
@@ -184,7 +197,9 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
     };
   }, [poke]);
 
-  const durationSec = lyrics?.duration || (np?.durationMs ? np.durationMs / 1000 : 0) || 210;
+  const durationSec = (listen?.video?.durationSec || lyrics?.duration || (activeDurationMs ? activeDurationMs / 1000 : 0)) || 210;
+  const view = { track: activeTrack, live: listen ? true : !!np?.live };
+  const yt = !!listen?.video;
   const lines: LyricLine[] = useMemo(() => {
     if (lyrics?.synced?.length) return lyrics.synced;
     if (lyrics?.plain?.length) return plainToLines(lyrics.plain, durationSec);
@@ -193,18 +208,26 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
 
   let pos = 0;
   if (demo) pos = ((Date.now() - demoStart.current) / 1000 + offset) % DEMO_LOOP;
-  else if (np?.live && np.paused && np.progressMs != null) pos = np.progressMs / 1000 + offset;
-  else if (np?.live && np.startedAt) pos = (Date.now() + skew.current - np.startedAt) / 1000 + offset;
+  else if (listen) {
+    // Exact: read the YouTube player's clock, extrapolating between its updates.
+    const c = ytClock.current;
+    pos = c.t + (c.playing ? Math.min(1, (performance.now() - c.at) / 1000) : 0);
+  } else if (np?.live && np.startedAt) pos = (Date.now() + skew.current - np.startedAt) / 1000 + offset;
 
   const idx = activeIndex(lines, pos);
   const tpl = shuffle && trackKey ? templateForTrack(trackKey) : templateById(tplId);
-  const artSrc = np?.track?.image ? `/api/art?u=${encodeURIComponent(np.track.image)}` : null;
-  const ended = np?.live && durationSec && pos > durationSec + 8;
-  const showTitle = !np?.live || !lines.length || lyrics?.instrumental || ended || inBreak(lines, idx, pos);
+  const artSrc = activeTrack?.image ? `/api/art?u=${encodeURIComponent(activeTrack.image)}` : null;
+  const ended = !listen && np?.live && durationSec && pos > durationSec + 8;
+  const ytWaiting = !!listen && (listen.status === "searching" || listen.status === "loading" || !listen.video);
+  const showTitle = !view.live || ytWaiting || !lines.length || lyrics?.instrumental || ended || inBreak(lines, idx, pos);
 
-  const subtitle = !np?.track
+  const subtitle = !activeTrack
     ? null
-    : !np.live
+    : listen?.error
+      ? listen.error
+      : listen?.status === "searching"
+        ? "Finding it on YouTube…"
+        : !view.live
       ? "Not playing right now · this was your last song"
       : lyricsLoading
         ? "Finding lyrics…"
@@ -227,9 +250,43 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
   };
   const syncToLine = (i: number) => {
     if (!lines[i]) return;
-    setOffset((o) => o + (lines[i].t - pos) + 0.15);
+    if (yt) ytControls.current?.seek(lines[i].t); // playing here: jump the video to that line
+    else setOffset((o) => o + (lines[i].t - pos) + 0.15);
     poke();
   };
+
+  /* ── play here on YouTube ── */
+  const playHere = async (track: Track, durationMs: number) => {
+    setListen({ track, durationMs, video: null, status: "searching", minimized: false, error: null });
+    setOffset(0);
+    try {
+      const q = new URLSearchParams({ track: track.name, artist: track.artist });
+      if (durationMs) q.set("duration", String(Math.round(durationMs / 1000)));
+      const r = await fetch(`/api/youtube/match?${q}`);
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "YouTube search failed.");
+      if (!j.video) throw new Error("Couldn't find this song on YouTube.");
+      ytClock.current = { t: 0, at: performance.now(), playing: false };
+      setListen((l) => (l && keyOf(l.track) === keyOf(track) ? { ...l, video: j.video, status: "loading" } : l));
+    } catch (e) {
+      setListen((l) => (l ? { ...l, status: "error", error: e instanceof Error ? e.message : "YouTube search failed." } : l));
+    }
+  };
+  const onYtStatus = (st: YtStatus, code?: number) => {
+    if (st === "ended") return setListen(null); // song finished → back to the user's device
+    setListen((l) =>
+      l
+        ? {
+            ...l,
+            status: st,
+            error: st === "error" ? (code === 101 || code === 150 ? "This video can't be played outside YouTube. Try Open in Spotify." : "YouTube couldn't play this video.") : null,
+            video: st === "error" ? null : l.video,
+          }
+        : l,
+    );
+  };
+  const spotifyUrl = activeTrack ? `https://open.spotify.com/search/${encodeURIComponent(`${activeTrack.name} ${activeTrack.artist}`)}` : null;
+  const deviceDiffers = !!listen && !!np?.live && !!np.track && keyOf(np.track) !== keyOf(listen.track);
 
   const fullscreen = () => {
     const el = document.documentElement;
@@ -247,7 +304,7 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
           else poke();
         }}>
         <div className="relative h-full w-full">
-          {np?.track ? (
+          {view.track ? (
             <>
               {/* Title card and lyrics cross-fade into each other. */}
               <div className="st-layer absolute inset-0" data-on={showTitle ? "true" : "false"}>
@@ -258,8 +315,8 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
                 <div className="relative mx-auto h-full max-w-[1100px]" style={{ containerType: "inline-size" }}>
                   <TitleCard
                     key={`${trackKey}-${tpl.id}`}
-                    title={np.track.name}
-                    artist={np.track.artist}
+                    title={view.track.name}
+                    artist={view.track.artist}
                     family={tpl.title.family}
                     color={tpl.title.color(palette)}
                     upper={tpl.title.upper ?? true}
@@ -272,7 +329,7 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
               {lines.length > 0 && (
                 <div className="st-layer absolute inset-0" data-on={showTitle ? "false" : "true"}>
                   <div className={`h-full ${tpl.fullBleed ? "w-full" : "mx-auto max-w-[1100px]"}`} style={{ containerType: "inline-size" }}>
-                    {tpl.Render({ lines, idx, pos, track: np.track, palette, artSrc, onLineTap: controls && tpl.tapSync ? syncToLine : undefined })}
+                    {tpl.Render({ lines, idx, pos, track: view.track, palette, artSrc, onLineTap: controls && tpl.tapSync ? syncToLine : undefined })}
                   </div>
                 </div>
               )}
@@ -303,24 +360,18 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
           </svg>
         </Link>
         <div className="min-w-0 flex-1 text-center">
-          {np?.track && (
+          {view.track && (
             <>
               <p className="flex items-center justify-center gap-1.5 text-[11px] font-semibold uppercase tracking-widest text-white/70">
-                {np.live && <span className="live-dot inline-block h-1.5 w-1.5" />}
-                {demo ? "Demo" : np.live ? (np.paused ? "Paused" : "Playing now") : "Last played"}
-                {np.source === "spotify" && <span className="ml-1 rounded-full bg-[#2BE07A]/20 px-1.5 py-px text-[9px] text-[#2BE07A]">Spotify sync</span>}
+                {view.live && <span className="live-dot inline-block h-1.5 w-1.5" />}
+                {demo ? "Demo" : listen ? (listen.status === "paused" || listen.minimized ? "Paused · playing here" : "Playing here") : view.live ? "Playing on your device" : "Last played"}
               </p>
               <p className="truncate text-sm font-semibold">
-                {np.track.name} · {np.track.artist}
+                {view.track.name} · {view.track.artist}
               </p>
             </>
           )}
         </div>
-        {np?.spotify === "available" && (
-          <a href="/api/auth/spotify/start?next=/player" className="hidden h-10 items-center rounded-full bg-white px-3.5 text-xs font-bold text-black sm:flex">
-            Connect Spotify
-          </a>
-        )}
         <button onClick={fullscreen} aria-label="Full screen" className="hidden h-10 w-10 items-center justify-center rounded-full bg-black/30 backdrop-blur sm:flex">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
             <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
@@ -333,38 +384,85 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
       </div>
 
       {/* bottom bar */}
-      {np?.live && lines.length > 0 && !lyrics?.instrumental && (
-        <div className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/70 to-transparent px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-10 transition-opacity duration-300 ${controls ? "opacity-100" : "pointer-events-none opacity-0"}`}>
+      {view.track && !demo && (
+        <div
+          className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/75 to-transparent px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-10 transition-opacity duration-300 ${controls ? "opacity-100" : "pointer-events-none opacity-0"}`}
+          onClick={(e) => e.stopPropagation()}
+        >
           <div className="mx-auto flex max-w-md flex-col items-center gap-2.5">
-            <div className="h-1 w-full overflow-hidden rounded-full bg-white/20">
-              <div className="h-full rounded-full bg-white" style={{ width: `${Math.min(100, (Math.max(0, pos) / durationSec) * 100)}%` }} />
-            </div>
-            <div className="flex w-full items-center justify-between text-[11px] text-white/60">
-              <span>{fmt(pos)}</span>
-              <span>{fmt(durationSec)}</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button onClick={() => setOffset((o) => o - 0.5)} className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold backdrop-blur">
-                − 0.5s
-              </button>
-              <span className="min-w-24 text-center text-xs text-white/80">
-                {offset === 0 ? "Lyrics sync" : `${offset > 0 ? "+" : ""}${offset.toFixed(1)}s`}
-              </span>
-              <button onClick={() => setOffset((o) => o + 0.5)} className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold backdrop-blur">
-                + 0.5s
-              </button>
-            </div>
-            {np.spotify === "available" && np.source !== "spotify" && (
-              <a href="/api/auth/spotify/start?next=/player" className="rounded-full bg-white px-4 py-1.5 text-xs font-bold text-black">
-                Connect Spotify for exact sync
-              </a>
+            {view.live && lines.length > 0 && !lyrics?.instrumental && (
+              <>
+                <div className="h-1 w-full overflow-hidden rounded-full bg-white/20">
+                  <div className="h-full rounded-full bg-white" style={{ width: `${Math.min(100, (Math.max(0, pos) / durationSec) * 100)}%` }} />
+                </div>
+                <div className="flex w-full items-center justify-between text-[11px] text-white/60">
+                  <span>{fmt(pos)}</span>
+                  <span>{fmt(durationSec)}</span>
+                </div>
+              </>
             )}
-            {np.spotifyError && <p className="text-center text-[11px] text-pink">{np.spotifyError}</p>}
+            {!listen && view.live && lines.length > 0 && !lyrics?.instrumental && (
+              <div className="flex items-center gap-2">
+                <button onClick={() => setOffset((o) => o - 0.5)} className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold backdrop-blur">
+                  − 0.5s
+                </button>
+                <span className="min-w-24 text-center text-xs text-white/80">{offset === 0 ? "Lyrics sync" : `${offset > 0 ? "+" : ""}${offset.toFixed(1)}s`}</span>
+                <button onClick={() => setOffset((o) => o + 0.5)} className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold backdrop-blur">
+                  + 0.5s
+                </button>
+              </div>
+            )}
+            {deviceDiffers && np?.track && (
+              <button onClick={() => playHere(np.track!, np.durationMs)} className="max-w-full truncate rounded-full bg-white/15 px-4 py-1.5 text-xs backdrop-blur">
+                Your device is on <b>{np.track.name}</b> · play that
+              </button>
+            )}
+            <div className="flex w-full gap-2">
+              {!listen || listen.error ? (
+                <button
+                  onClick={() => view.track && playHere(view.track, listen?.durationMs ?? np?.durationMs ?? 0)}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-full bg-lime py-3 text-sm font-bold text-black active:scale-[0.98]"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M8 5v14l11-7z" />
+                  </svg>
+                  Play here
+                </button>
+              ) : (
+                <button onClick={() => setListen(null)} className="flex-1 rounded-full bg-white/15 py-3 text-sm font-semibold backdrop-blur">
+                  {listen.status === "searching" ? "Finding on YouTube…" : "Stop playing here"}
+                </button>
+              )}
+              {spotifyUrl && (
+                <a href={spotifyUrl} target="_blank" rel="noreferrer" className="flex flex-1 items-center justify-center rounded-full bg-white py-3 text-sm font-bold text-black">
+                  Open in Spotify
+                </a>
+              )}
+            </div>
             <p className="text-center text-[11px] text-white/55">
-              {np.source === "spotify" && lyrics?.synced ? "Synced with your Spotify playback." : !lyrics?.synced ? "These lyrics aren't timed, so they scroll at an estimated pace." : tpl.tapSync ? "Out of sync? Tap the line you're hearing." : "Out of sync? Nudge it with the buttons."}
+              {listen?.video
+                ? "Lyrics follow the video exactly. Tap a line to jump there."
+                : !view.live || !lines.length
+                  ? "Play here plays this song from YouTube with synced lyrics."
+                  : !lyrics?.synced
+                    ? "These lyrics aren't timed, so they scroll at an estimated pace."
+                    : "Timing is estimated from your device. Out of sync? Tap the line you hear, or tap Play here for exact sync."}
             </p>
           </div>
         </div>
+      )}
+
+      {listen?.video && (
+        <YtMini
+          videoId={listen.video.id}
+          title={listen.video.title}
+          minimized={listen.minimized}
+          clock={ytClock}
+          controlsRef={ytControls}
+          onStatus={onYtStatus}
+          onMinimize={(m) => setListen((l) => (l ? { ...l, minimized: m } : l))}
+          onClose={() => setListen(null)}
+        />
       )}
 
       {/* template picker */}
@@ -413,7 +511,7 @@ export function PlayerClient({ demo, initialTemplate }: { demo: boolean; initial
                 </div>
               </section>
             ))}
-            <p className="text-center text-[11px] text-white/40">Lyrics from LRCLIB · timing from {np?.source === "spotify" ? "Spotify" : "Last.fm (estimated)"}</p>
+            <p className="text-center text-[11px] text-white/40">Lyrics from LRCLIB · timing from {listen?.video ? "the YouTube video" : "Last.fm (estimated)"}</p>
           </div>
         </div>
       )}

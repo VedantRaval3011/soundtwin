@@ -17,14 +17,7 @@ async function patch(body: Record<string, unknown>) {
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? "Couldn't save");
 }
 
-const SPOTIFY_MSGS: Record<string, string> = {
-  cancelled: "Spotify connection cancelled.",
-  expired: "That Spotify login expired. Try again.",
-  error: "Spotify connection failed. Check that your Spotify email is added under User Management in the Spotify developer dashboard.",
-  not_configured: "Spotify isn't set up on the server yet (SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET).",
-};
-
-export function SettingsForm({ initial, spotify, spotifyMsg }: { initial: Initial; spotify: "connected" | "available" | "off"; spotifyMsg: string | null }) {
+export function SettingsForm({ initial }: { initial: Initial }) {
   const router = useRouter();
   const [s, setS] = useState(initial);
   const [name, setName] = useState(initial.display_name);
@@ -92,30 +85,6 @@ export function SettingsForm({ initial, spotify, spotifyMsg }: { initial: Initia
           </div>
           <span className="text-sm text-live">Connected</span>
         </div>
-        <div className="mt-4 flex items-center justify-between border-t border-line pt-4">
-          <div>
-            <p className="font-medium">Spotify</p>
-            <p className="text-sm text-muted">
-              {spotify === "connected" ? "Exact lyric sync on this device" : spotify === "available" ? "Optional: exact lyric sync and pause detection" : "Not set up on this server"}
-            </p>
-          </div>
-          {spotify === "connected" ? (
-            <button
-              onClick={async () => {
-                await fetch("/api/auth/spotify/disconnect", { method: "POST" });
-                router.refresh();
-              }}
-              className="rounded-full border border-line bg-raised px-4 py-2 text-sm font-semibold"
-            >
-              Disconnect
-            </button>
-          ) : spotify === "available" ? (
-            <a href="/api/auth/spotify/start?next=/settings" className="rounded-full bg-white px-4 py-2 text-sm font-bold text-black">
-              Connect
-            </a>
-          ) : null}
-        </div>
-        {spotifyMsg && SPOTIFY_MSGS[spotifyMsg] && <p className="mt-3 text-sm text-pink">{SPOTIFY_MSGS[spotifyMsg]}</p>}
         <p className="mt-3 text-xs text-muted">Not affiliated with Spotify.</p>
       </Group>
 

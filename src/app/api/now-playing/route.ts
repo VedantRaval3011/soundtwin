@@ -3,7 +3,6 @@ import { getRecentTracks, getTrackInfo } from "@/lib/lastfm";
 import { decrypt } from "@/lib/crypto";
 import { env } from "@/lib/env";
 import { db } from "@/lib/supabase";
-import { currentlyPlaying, readSpotifyCookie, spotifyCookie, SpotifyError } from "@/lib/spotify";
 
 export const dynamic = "force-dynamic";
 
@@ -13,15 +12,8 @@ export type NowPlayingPayload = {
   /** Estimated playback start (ms epoch, server clock). Only for live tracks. */
   startedAt: number | null;
   durationMs: number;
-  /** "spotify" = exact, "chain" = from the previous scrobble, "detected" = when we first saw it. */
-  startSource: "spotify" | "chain" | "detected" | null;
-  /** Spotify only: playback is paused at progressMs. */
-  paused: boolean;
-  progressMs: number | null;
-  source: "spotify" | "lastfm";
-  /** Is a Spotify connection set up on the server, and is it connected on this device? */
-  spotify: "connected" | "available" | "off";
-  spotifyError?: string;
+  /** "chain" = worked out from the previous scrobble, "detected" = when we first saw it. */
+  startSource: "chain" | "detected" | null;
   serverNow: number;
 };
 
@@ -41,41 +33,9 @@ export async function GET() {
   const uid = await authed();
   if (typeof uid !== "string") return uid;
 
-  /* ── 1. Spotify (exact position) if connected on this device ── */
-  const rt = env.spotifyEnabled ? await readSpotifyCookie(uid) : null;
-  const spotify: NowPlayingPayload["spotify"] = !env.spotifyEnabled ? "off" : rt ? "connected" : "available";
-  let spotifyError: string | undefined;
-  if (rt) {
-    try {
-      const { now, newRefresh } = await currentlyPlaying(rt);
-      if (now) {
-        const t = Date.now();
-        const res = json({
-          live: true,
-          track: now.track,
-          startedAt: t - now.progressMs,
-          durationMs: now.durationMs,
-          startSource: "spotify",
-          paused: !now.playing,
-          progressMs: now.progressMs,
-          source: "spotify",
-          spotify,
-          serverNow: t,
-        } satisfies NowPlayingPayload);
-        if (newRefresh) res.cookies.set(spotifyCookie(uid, newRefresh));
-        return res;
-      }
-    } catch (e) {
-      spotifyError =
-        e instanceof SpotifyError && e.status === 403
-          ? "Spotify blocked this account. Add your Spotify email under User Management in the Spotify developer dashboard."
-          : "Couldn't reach Spotify, so we're using Last.fm.";
-    }
-  }
-
-  /* ── 2. Last.fm (estimated position) ── */
+  /* Last.fm (estimated position) */
   const hit = cache.get(uid);
-  if (hit && Date.now() - hit.at < CACHE_MS) return json({ ...hit.payload, spotify, spotifyError, serverNow: Date.now() });
+  if (hit && Date.now() - hit.at < CACHE_MS) return json({ ...hit.payload, serverNow: Date.now() });
 
   const supa = db();
   const [{ data: u }, { data: stored }] = await Promise.all([
@@ -100,7 +60,7 @@ export async function GET() {
 
   const now = Date.now();
   const cur = recent[0];
-  const base = { paused: false, progressMs: null, source: "lastfm" as const, spotify, spotifyError };
+  const base = {};
   let payload: NowPlayingPayload = { ...base, live: false, track: null, startedAt: null, durationMs: 0, startSource: null, serverNow: now };
 
   if (cur) {
@@ -110,7 +70,7 @@ export async function GET() {
     if (cur.nowPlaying) {
       const same = stored?.is_live && stored.track === cur.name && stored.artist === cur.artist && stored.played_at;
       let startedAt: number;
-      let startSource: "spotify" | "chain" | "detected";
+      let startSource: "chain" | "detected";
       if (same) {
         startedAt = new Date(stored!.played_at!).getTime();
         startSource = "chain";
