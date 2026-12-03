@@ -1,36 +1,84 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SoundTwin
 
-## Getting Started
+Find your music twin from your real listening. Log in with Last.fm (with Spotify connected to Last.fm), and SoundTwin scores your taste against every other user, names your twin and lists your 10 closest matches.
 
-First, run the development server:
+**Not affiliated with Spotify or Last.fm.**
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## Status
+
+| Phase | Scope | State |
+| --- | --- | --- |
+| 1 | Project setup, Supabase schema, Last.fm login, taste import, twin matching, Twins + Compare screens | ✅ built |
+| 2 | Live "Listening now" for twin + friends (Supabase Realtime) | next |
+| 3 | Live parties (synced YouTube + Now Playing), requests, chat | later |
+| 4 | Live party map, Wrapped screenshot upload, Spotify tester login | later |
+
+## Stack
+
+Next.js 15 (App Router, TypeScript) + Tailwind 4 on Vercel · Supabase Postgres (service role from the server only) · Last.fm API · Vitest.
+
+## Setup
+
+1. **Supabase** – create a project, then run both files in `supabase/migrations/` in order (SQL editor, or `supabase db push`). The second file seeds 24,323 cities (GeoNames, population ≥ 15,000).
+2. **Last.fm** – create an API account at <https://www.last.fm/api/account/create>. Callback URL: `https://<your-app>/api/auth/lastfm/callback`.
+3. **Environment variables** – copy `.env.example` to `.env.local` (local) or add them in Vercel → Settings → Environment Variables:
+
+| Variable | Where it comes from |
+| --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase → Project Settings → API |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase → Project Settings → API (used from phase 2 for Realtime) |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API (**server only**) |
+| `LASTFM_API_KEY` | Last.fm API account |
+| `LASTFM_SHARED_SECRET` | Last.fm API account (**server only**) |
+| `SESSION_SECRET` | `openssl rand -base64 48` |
+| `ENCRYPTION_KEY` | `openssl rand -base64 32` (must be exactly 32 bytes) |
+| `CRON_SECRET` | `openssl rand -hex 24` (Vercel Cron sends it as a Bearer token) |
+| `NEXT_PUBLIC_APP_URL` | e.g. `https://soundtwin.vercel.app` |
+
+4. `npm install && npm run dev`, open <http://localhost:3000>. For local login, set `NEXT_PUBLIC_APP_URL=http://localhost:3000` (Last.fm accepts any callback URL passed in the login link).
+
+Scripts: `npm test` (unit tests), `npm run build`, `npm run lint`, `node scripts/build-city-seed.mjs` (regenerate the city seed).
+
+## How login works
+
+`/api/auth/lastfm/start` sends you to Last.fm with a one-time `state` (also stored in a short-lived cookie). Last.fm redirects back to `/api/auth/lastfm/callback?state=…&token=…`; the server checks the state, calls `auth.getSession` (signed with the shared secret), encrypts the session key with AES-256-GCM, creates or updates the user, and sets a signed, httpOnly `st_session` cookie (HMAC-SHA256, 30 days).
+
+The browser never sees an API key. All database access happens on the server with the service role key after the session cookie is verified. RLS is enabled on **every** table; the anon key can only read `cities`. Read-only policies keyed on `auth.uid()` are in place for phase 2, when the server will mint short-lived Realtime JWTs.
+
+## How matching works
+
+On login (and nightly via Vercel Cron, `vercel.json`), `src/lib/refresh.ts` pulls from Last.fm:
+
+- `user.getTopArtists` for 12 months and 1 month (50 each), `user.getTopTracks` (12 months, 50)
+- `artist.getTopTags` for every top artist, cached in `artist_tags` for 7 days and shared by all users
+- `user.getInfo` (total plays, account age) and `user.getRecentTracks` (last 200 plays, for listening hours)
+
+`src/lib/taste.ts` turns that into a taste profile and `src/lib/matching.ts` scores every pair:
+
+```
+Twin = 0.45·A + 0.20·T + 0.25·G + 0.10·R    (+5 for the same Wrapped club, capped at 99)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+- **A – artists:** each artist weighted by rank (rank 1 = 1.0 … rank 50 = 0.1, linear); the 12-month and 1-month lists blend 70/30. Cosine similarity of the two weight vectors.
+- **T – tracks:** Σ over shared top tracks of min(wA, wB) ÷ the smaller list's total weight, then square-rooted so a few shared favourites register (exact track overlap is sparse). 0–1.
+- **G – genres:** tag vector = Σ artist weight × (tag count / 100) over each user's artists, ignoring habit tags like "seen live". Cosine similarity.
+- **R – rhythm:** 50% volume (min ÷ max of plays per month) + 50% cosine of 24-hour listening histograms. Hours are converted to local time using the longitude of the user's city (15° ≈ 1 hour), so a night owl in Ahmedabad matches a night owl in New York.
+- Users with fewer than 20 artists see a "still learning your taste" state and are left out of matching until they have more plays.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+`src/lib/match-runner.ts` then scores the user against every eligible user (above 20,000 users it only scores people sharing ≥ 3 top artists), upserts both directions into `matches`, updates `users.twin_id/twin_score` for everyone affected, and writes a `new_twin` notification when someone's twin changes. The Twins screen reads straight from `matches`, so it loads instantly.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Tests: `src/lib/matching.test.ts` and `src/lib/taste.test.ts` (25 tests).
 
-## Learn More
+## Project layout
 
-To learn more about Next.js, take a look at the following resources:
+```
+src/app/              pages (landing, onboarding, (app)/home|twins|twins/[id]|profile|settings|map|parties, privacy, terms)
+src/app/api/          auth, taste refresh, twins, cities, me, follow, onboarding check, cron
+src/lib/              lastfm client, crypto, session, matching (pure), taste builder, match runner, data helpers
+src/components/       logo, nav (tab bar + sidebar), match ring, cards, city picker
+supabase/migrations/  schema with RLS + city seed
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Data sources
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+City data © GeoNames, CC BY 4.0. Listening data via the Last.fm API (non-commercial use; contact Last.fm before charging money).

@@ -1,103 +1,77 @@
-import Image from "next/image";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { Logo, LogoMark } from "@/components/Logo";
+import { getSessionUserId } from "@/lib/session";
 
-export default function Home() {
+export const dynamic = "force-dynamic";
+
+export default async function Landing({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  if (await getSessionUserId()) redirect("/home");
+  const { error } = await searchParams;
+
   return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+    <main className="relative flex min-h-dvh flex-col overflow-hidden px-6">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -top-40 left-1/2 h-[520px] w-[520px] -translate-x-1/2 rounded-full opacity-40 blur-3xl"
+        style={{ background: "radial-gradient(circle, #8B5CFF 0%, #FF4FA3 45%, transparent 70%)" }}
+      />
+      <header className="relative mx-auto flex w-full max-w-5xl items-center justify-between py-6">
+        <Logo />
+      </header>
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
-        </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
+      <section className="relative mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center py-10 text-center slide-up">
+        <LogoMark size={96} />
+        <h1 className="mt-6 text-5xl font-bold leading-[1.05] md:text-6xl">
+          Find your <span className="text-lime">music twin</span>
+        </h1>
+        <p className="mt-4 text-lg text-muted">
+          SoundTwin reads what you really listen to and finds the person whose taste is closest to yours.
+        </p>
+
+        {error && (
+          <p role="alert" className="mt-6 w-full rounded-xl border border-pink/40 bg-pink/10 px-4 py-3 text-sm text-pink">
+            {error}
+          </p>
+        )}
+
         <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
+          href="/api/auth/lastfm/start"
+          className="mt-8 inline-flex w-full items-center justify-center gap-2 rounded-full bg-lime px-6 py-4 text-base font-bold text-black transition hover:brightness-110 active:scale-[0.98]"
         >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
+          Log in with Last.fm
         </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
+        <p className="mt-3 text-sm text-muted">
+          No Last.fm yet? It&apos;s free. Create an account at{" "}
+          <a className="underline hover:text-white" href="https://www.last.fm/join" target="_blank" rel="noreferrer">
+            last.fm
+          </a>{" "}
+          and connect Spotify in its settings, so your plays flow in.
+        </p>
+
+        <ul className="mt-10 grid w-full grid-cols-3 gap-3 text-left text-sm">
+          {[
+            ["Twin match", "Scored on artists, tracks, genres and rhythm"],
+            ["Compare", "See exactly what you share"],
+            ["Follow", "Keep up with your closest matches"],
+          ].map(([t, d]) => (
+            <li key={t} className="rounded-2xl border border-line bg-card p-3">
+              <p className="font-display font-bold text-white">{t}</p>
+              <p className="mt-1 text-xs text-muted">{d}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <footer className="relative mx-auto flex w-full max-w-5xl flex-wrap items-center justify-center gap-x-4 gap-y-1 py-6 text-xs text-muted">
+        <span>Not affiliated with Spotify or Last.fm.</span>
+        <Link href="/privacy" className="hover:text-white">
+          Privacy
+        </Link>
+        <Link href="/terms" className="hover:text-white">
+          Terms
+        </Link>
       </footer>
-    </div>
+    </main>
   );
 }
