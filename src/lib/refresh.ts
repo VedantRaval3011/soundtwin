@@ -4,6 +4,8 @@ import { db } from "./supabase";
 import { normKey } from "./matching";
 import { buildTaste } from "./taste";
 import { recomputeMatchesFor } from "./match-runner";
+import { decrypt } from "./crypto";
+import { env } from "./env";
 
 const TAG_TTL_MS = 7 * 24 * 3600 * 1000;
 const TAG_CONCURRENCY = 5;
@@ -45,11 +47,17 @@ export async function refreshTaste(userId: string): Promise<RefreshResult> {
   const supa = db();
   const { data: user, error } = await supa
     .from("users")
-    .select("id, lastfm_username, city_id, cities(lng)")
+    .select("id, lastfm_username, lastfm_session_key, city_id, cities(lng)")
     .eq("id", userId)
     .single();
   if (error || !user) throw new Error("User not found");
   const name = user.lastfm_username as string;
+  let sk: string | undefined;
+  try {
+    sk = decrypt(user.lastfm_session_key as string, env.encryptionKey);
+  } catch {
+    sk = undefined;
+  }
   const cityLng = (user as unknown as { cities: { lng: number } | null }).cities?.lng ?? null;
 
   const [info, year, month, tracks, recent] = await Promise.all([
@@ -57,7 +65,7 @@ export async function refreshTaste(userId: string): Promise<RefreshResult> {
     lf.getTopArtists(name, "12month"),
     lf.getTopArtists(name, "1month"),
     lf.getTopTracks(name, "12month"),
-    lf.getRecentTracks(name, 200),
+    lf.getRecentTracks(name, 200, sk).catch(() => lf.getRecentTracks(name, 200).catch(() => [])),
   ]);
 
   // New accounts may have nothing in the 12-month window yet; fall back to overall.

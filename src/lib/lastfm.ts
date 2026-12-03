@@ -126,7 +126,11 @@ export async function getArtistTopTags(artist: string): Promise<LfTag[]> {
 }
 
 export type LfRecent = { name: string; artist: string; album: string; image: string | null; nowPlaying: boolean; uts: number | null };
-export async function getRecentTracks(user: string, limit = 200): Promise<LfRecent[]> {
+/**
+ * Pass the user's own session key (`sk`) to read their plays even when
+ * "Hide recent listening information" is on in their Last.fm privacy settings.
+ */
+export async function getRecentTracks(user: string, limit = 200, sk?: string): Promise<LfRecent[]> {
   const r = await call<{
     recenttracks: {
       track: {
@@ -138,7 +142,7 @@ export async function getRecentTracks(user: string, limit = 200): Promise<LfRece
         "@attr"?: { nowplaying: string };
       }[];
     };
-  }>("user.getRecentTracks", { user, limit: String(limit) });
+  }>("user.getRecentTracks", sk ? { user, limit: String(limit), sk } : { user, limit: String(limit) }, { signed: !!sk });
   return arr(r.recenttracks?.track).map((t) => ({
     name: t.name,
     artist: t.artist["#text"],

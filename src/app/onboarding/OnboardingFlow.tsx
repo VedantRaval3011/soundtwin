@@ -6,7 +6,7 @@ import { CityPicker, type CityOption } from "@/components/CityPicker";
 type Check =
   | { state: "loading" }
   | { state: "linked"; track: { name: string; artist: string; image: string | null; nowPlaying: boolean; uts: number | null } }
-  | { state: "none" }
+  | { state: "none"; playcount: number; privateListening: boolean }
   | { state: "error"; message: string };
 
 export function OnboardingFlow({ name, username, initialCity }: { name: string; username: string; initialCity: CityOption | null }) {
@@ -17,13 +17,13 @@ export function OnboardingFlow({ name, username, initialCity }: { name: string; 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const runCheck = useCallback(async () => {
-    setCheck({ state: "loading" });
+  const runCheck = useCallback(async (quiet = false) => {
+    if (!quiet) setCheck({ state: "loading" });
     try {
       const r = await fetch("/api/onboarding/check");
       const j = await r.json();
       if (!r.ok) return setCheck({ state: "error", message: j.error });
-      setCheck(j.linked ? { state: "linked", track: j.track } : { state: "none" });
+      setCheck(j.linked ? { state: "linked", track: j.track } : { state: "none", playcount: j.playcount ?? 0, privateListening: !!j.privateListening });
     } catch {
       setCheck({ state: "error", message: "Network error. Try again." });
     }
@@ -32,6 +32,13 @@ export function OnboardingFlow({ name, username, initialCity }: { name: string; 
   useEffect(() => {
     runCheck();
   }, [runCheck]);
+
+  // While we haven't seen a play yet, quietly check again every 10 s.
+  useEffect(() => {
+    if (step !== 1 || check.state === "linked" || check.state === "loading") return;
+    const t = setInterval(() => runCheck(true), 10_000);
+    return () => clearInterval(t);
+  }, [step, check.state, runCheck]);
 
   async function finish() {
     setBusy(true);
@@ -88,18 +95,38 @@ export function OnboardingFlow({ name, username, initialCity }: { name: string; 
             )}
             {check.state === "none" && (
               <div>
-                <p className="font-semibold">We don&apos;t see any plays yet.</p>
-                <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-muted">
-                  <li>
-                    On Last.fm, open{" "}
-                    <a className="text-white underline" href="https://www.last.fm/settings/applications" target="_blank" rel="noreferrer">
-                      Settings → Applications
-                    </a>
-                    .
-                  </li>
-                  <li>Find Spotify Scrobbling and tap Connect, then approve on Spotify.</li>
-                  <li>Play a few songs on Spotify, wait a minute, then check again.</li>
-                </ol>
+                {check.privateListening ? (
+                  <>
+                    <p className="font-semibold">Your Last.fm listening is set to private.</p>
+                    <p className="mt-2 text-sm text-muted">
+                      On Last.fm, open{" "}
+                      <a className="text-white underline" href="https://www.last.fm/settings/privacy" target="_blank" rel="noreferrer">
+                        Settings → Privacy
+                      </a>{" "}
+                      and turn off &ldquo;Hide recent listening information&rdquo;, then check again.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-semibold">
+                      {check.playcount > 0 ? `Last.fm has ${check.playcount.toLocaleString()} plays for @${username}, but none recently.` : `We don't see any plays on @${username} yet.`}
+                    </p>
+                    <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm text-muted">
+                      <li>
+                        On Last.fm, open{" "}
+                        <a className="text-white underline" href="https://www.last.fm/settings/applications" target="_blank" rel="noreferrer">
+                          Settings → Applications
+                        </a>{" "}
+                        and check Spotify Scrobbling says Connected.
+                      </li>
+                      <li>
+                        Make sure you logged in here with the same Last.fm account (@{username}) that Spotify is connected to.
+                      </li>
+                      <li>A song is only saved after you&apos;ve listened to half of it (or 4 minutes), and can take a minute or two to appear.</li>
+                    </ol>
+                    <p className="mt-3 text-xs text-muted">Checking again automatically every 10 seconds…</p>
+                  </>
+                )}
               </div>
             )}
             {check.state === "error" && <p className="text-pink">{check.message}</p>}
@@ -107,7 +134,7 @@ export function OnboardingFlow({ name, username, initialCity }: { name: string; 
 
           <div className="mt-6 flex gap-3">
             {check.state !== "linked" && (
-              <button onClick={runCheck} className="flex-1 rounded-full border border-line bg-raised px-5 py-3.5 font-semibold">
+              <button onClick={() => runCheck()} className="flex-1 rounded-full border border-line bg-raised px-5 py-3.5 font-semibold">
                 Check again
               </button>
             )}
