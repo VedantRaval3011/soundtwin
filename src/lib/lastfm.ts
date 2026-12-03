@@ -20,9 +20,15 @@ export function apiSig(params: Record<string, string>, secret: string): string {
   return createHash("md5").update(base + secret, "utf8").digest("hex");
 }
 
-async function call<T>(method: string, params: Record<string, string>, opts: { signed?: boolean; revalidate?: number } = {}): Promise<T> {
+async function call<T>(
+  method: string,
+  params: Record<string, string>,
+  opts: { signed?: boolean; revalidate?: number; sk?: string } = {},
+): Promise<T> {
   const p: Record<string, string> = { method, api_key: env.lastfmKey, ...params };
-  if (opts.signed) p.api_sig = apiSig(p, env.lastfmSecret);
+  // A user session key lets us read that user's data even with private listening turned on.
+  if (opts.sk) p.sk = opts.sk;
+  if (opts.signed || opts.sk) p.api_sig = apiSig(p, env.lastfmSecret);
   p.format = "json";
   const url = `${API}?${new URLSearchParams(p)}`;
   let lastErr: unknown;
@@ -90,19 +96,20 @@ export async function getUserInfo(user: string): Promise<LfUserInfo> {
 }
 
 export type LfArtist = { name: string; rank: number; playcount: number };
-export async function getTopArtists(user: string, period: "12month" | "1month" | "overall"): Promise<LfArtist[]> {
+export async function getTopArtists(user: string, period: "12month" | "1month" | "overall", sk?: string): Promise<LfArtist[]> {
   const r = await call<{ topartists: { artist: { name: string; playcount: string; "@attr": { rank: string } }[] } }>(
     "user.getTopArtists",
     { user, period, limit: "50" },
+    { sk },
   );
   return arr(r.topartists?.artist).map((a) => ({ name: a.name, rank: Number(a["@attr"].rank), playcount: Number(a.playcount) }));
 }
 
 export type LfTrack = { name: string; artist: string; rank: number; playcount: number };
-export async function getTopTracks(user: string, period: "12month" | "overall" = "12month"): Promise<LfTrack[]> {
+export async function getTopTracks(user: string, period: "12month" | "overall" = "12month", sk?: string): Promise<LfTrack[]> {
   const r = await call<{
     toptracks: { track: { name: string; playcount: string; artist: { name: string }; "@attr": { rank: string } }[] };
-  }>("user.getTopTracks", { user, period, limit: "50" });
+  }>("user.getTopTracks", { user, period, limit: "50" }, { sk });
   return arr(r.toptracks?.track).map((t) => ({
     name: t.name,
     artist: t.artist.name,
@@ -130,7 +137,7 @@ export type LfRecent = { name: string; artist: string; album: string; image: str
  * Pass the user's own session key (`sk`) to read their plays even when
  * "Hide recent listening information" is on in their Last.fm privacy settings.
  */
-export async function getRecentTracks(user: string, limit = 200, sk?: string): Promise<LfRecent[]> {
+export async function getRecentTracks(user: string, limit = 200, sk?: string, page = 1): Promise<LfRecent[]> {
   const r = await call<{
     recenttracks: {
       track: {
@@ -142,7 +149,7 @@ export async function getRecentTracks(user: string, limit = 200, sk?: string): P
         "@attr"?: { nowplaying: string };
       }[];
     };
-  }>("user.getRecentTracks", sk ? { user, limit: String(limit), sk } : { user, limit: String(limit) }, { signed: !!sk });
+  }>("user.getRecentTracks", { user, limit: String(limit), page: String(page) }, { sk });
   return arr(r.recenttracks?.track).map((t) => ({
     name: t.name,
     artist: t.artist["#text"],
@@ -151,4 +158,16 @@ export async function getRecentTracks(user: string, limit = 200, sk?: string): P
     nowPlaying: t["@attr"]?.nowplaying === "true",
     uts: t.date ? Number(t.date.uts) : null,
   }));
+}
+
+/** Up to `pages` × 200 recent scrobbles, newest first (stops early when history runs out). */
+export async function getRecentHistory(user: string, sk?: string, pages = 5): Promise<LfRecent[]> {
+  const out: LfRecent[] = [];
+  for (let page = 1; page <= pages; page++) {
+    const batch = await getRecentTracks(user, 200, sk, page);
+    // Page 2+ repeats the now-playing track at the top; skip it.
+    out.push(...(page > 1 ? batch.filter((t) => !t.nowPlaying) : batch));
+    if (batch.filter((t) => !t.nowPlaying).length < 200) break;
+  }
+  return out;
 }

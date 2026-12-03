@@ -38,3 +38,33 @@ describe("topTags", () => {
     ]);
   });
 });
+
+import { mergeRanked, rankFromScrobbles } from "./taste";
+
+describe("rankFromScrobbles", () => {
+  const s = [
+    { artist: "Arijit Singh", name: "Tum Hi Ho", uts: 2000 },
+    { artist: "Arijit Singh", name: "Kesariya", uts: 1900 },
+    { artist: "Prateek Kuhad", name: "cold/mess", uts: 1800 },
+    { artist: "arijit singh", name: "Tum Hi Ho", uts: 100 },
+  ];
+  it("counts plays per artist and track, merging case", () => {
+    const r = rankFromScrobbles(s);
+    expect(r.artists[0]).toEqual({ name: "Arijit Singh", rank: 1, playcount: 3 });
+    expect(r.artists[1].name).toBe("Prateek Kuhad");
+    expect(r.tracks[0]).toMatchObject({ name: "Tum Hi Ho", playcount: 2, rank: 1 });
+  });
+  it("respects a since-time", () => {
+    expect(rankFromScrobbles(s, 1000).artists[0].playcount).toBe(2);
+  });
+});
+
+describe("mergeRanked", () => {
+  it("keeps primary order, appends new fallback items and re-ranks", () => {
+    const out = mergeRanked(
+      [{ name: "A", rank: 1 }],
+      [{ name: "a", rank: 1 }, { name: "B", rank: 2 }],
+    );
+    expect(out).toEqual([{ name: "A", rank: 1 }, { name: "B", rank: 2 }]);
+  });
+});

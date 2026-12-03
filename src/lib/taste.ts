@@ -56,3 +56,41 @@ export function topTags(v: Record<string, number>, n = 8): { tag: string; value:
   const max = list[0]?.[1] || 1;
   return list.map(([tag, x]) => ({ tag, value: x / max }));
 }
+
+type Scrobble = { name: string; artist: string; uts: number | null };
+type Ranked = { name: string; rank: number; playcount: number };
+type RankedT = { name: string; artist: string; rank: number; playcount: number };
+
+/**
+ * Count plays per artist and per track from raw scrobbles. Used when Last.fm's
+ * top charts are still empty or thin (they update with a delay for new accounts).
+ */
+export function rankFromScrobbles(scrobbles: Scrobble[], sinceUnix = 0, limit = 50) {
+  const artists = new Map<string, { name: string; n: number }>();
+  const tracks = new Map<string, { name: string; artist: string; n: number }>();
+  for (const s of scrobbles) {
+    if (!s.artist || (s.uts != null && s.uts < sinceUnix)) continue;
+    const ak = normKey(s.artist);
+    const a = artists.get(ak) ?? { name: s.artist, n: 0 };
+    a.n++;
+    artists.set(ak, a);
+    const tk = normKey(s.artist, s.name);
+    const t = tracks.get(tk) ?? { name: s.name, artist: s.artist, n: 0 };
+    t.n++;
+    tracks.set(tk, t);
+  }
+  const rank = <T extends { n: number }>(m: Map<string, T>) =>
+    [...m.values()].sort((x, y) => y.n - x.n).slice(0, limit).map((x, i) => ({ ...x, rank: i + 1, playcount: x.n }));
+  return {
+    artists: rank(artists).map(({ name, rank, playcount }) => ({ name, rank, playcount })) as Ranked[],
+    tracks: rank(tracks).map(({ name, artist, rank, playcount }) => ({ name, artist, rank, playcount })) as RankedT[],
+  };
+}
+
+/** Keep the primary list's order, append fallback items it doesn't have, re-rank, cap at `limit`. */
+export function mergeRanked<T extends { name: string; rank: number; artist?: string }>(primary: T[], fallback: T[], limit = 50): T[] {
+  const key = (x: T) => (x.artist ? normKey(x.artist, x.name) : normKey(x.name));
+  const seen = new Set(primary.map(key));
+  const merged = [...primary, ...fallback.filter((x) => !seen.has(key(x)))];
+  return merged.slice(0, limit).map((x, i) => ({ ...x, rank: i + 1 }));
+}

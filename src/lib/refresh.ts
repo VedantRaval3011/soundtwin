@@ -2,7 +2,8 @@ import "server-only";
 import * as lf from "./lastfm";
 import { db } from "./supabase";
 import { normKey } from "./matching";
-import { buildTaste } from "./taste";
+import { buildTaste, mergeRanked, rankFromScrobbles } from "./taste";
+import { MIN_ARTISTS } from "./matching";
 import { recomputeMatchesFor } from "./match-runner";
 import { decrypt } from "./crypto";
 import { env } from "./env";
@@ -60,16 +61,35 @@ export async function refreshTaste(userId: string): Promise<RefreshResult> {
   }
   const cityLng = (user as unknown as { cities: { lng: number } | null }).cities?.lng ?? null;
 
-  const [info, year, month, tracks, recent] = await Promise.all([
+  // Prefer the user's session key (works with private listening); fall back to public reads.
+  const withSk = <T>(f: (sk?: string) => Promise<T>, empty: T) => f(sk).catch(() => (sk ? f(undefined) : Promise.reject())).catch(() => empty);
+
+  const [info, year0, month0, tracks0, recent] = await Promise.all([
     lf.getUserInfo(name),
-    lf.getTopArtists(name, "12month"),
-    lf.getTopArtists(name, "1month"),
-    lf.getTopTracks(name, "12month"),
-    lf.getRecentTracks(name, 200, sk).catch(() => lf.getRecentTracks(name, 200).catch(() => [])),
+    withSk((k) => lf.getTopArtists(name, "12month", k), []),
+    withSk((k) => lf.getTopArtists(name, "1month", k), []),
+    withSk((k) => lf.getTopTracks(name, "12month", k), []),
+    withSk((k) => lf.getRecentHistory(name, k, 1), []),
   ]);
 
   // New accounts may have nothing in the 12-month window yet; fall back to overall.
-  const yearList = year.length ? year : await lf.getTopArtists(name, "overall");
+  let year = year0.length ? year0 : await withSk((k) => lf.getTopArtists(name, "overall", k), []);
+  let month = month0;
+  let tracks = tracks0.length ? tracks0 : await withSk((k) => lf.getTopTracks(name, "overall", k), []);
+
+  // Last.fm's top charts lag behind for new or newly linked accounts. If they're thin,
+  // count artists and tracks straight from the last ~1,000 scrobbles instead.
+  let history = recent;
+  const chartArtists = new Set([...year, ...month].map((a) => normKey(a.name))).size;
+  if (chartArtists < MIN_ARTISTS) {
+    history = await withSk((k) => lf.getRecentHistory(name, k, 5), recent);
+    const all = rankFromScrobbles(history);
+    const lastMonth = rankFromScrobbles(history, Math.floor(Date.now() / 1000) - 30 * 86400);
+    year = mergeRanked(year, all.artists);
+    month = mergeRanked(month, lastMonth.artists);
+    tracks = mergeRanked(tracks, all.tracks);
+  }
+  const yearList = year;
 
   const artistSet = new Map<string, { name: string; key: string }>();
   for (const a of [...yearList, ...month]) artistSet.set(normKey(a.name), { name: a.name, key: normKey(a.name) });
@@ -80,9 +100,9 @@ export async function refreshTaste(userId: string): Promise<RefreshResult> {
     month,
     tracks,
     tagsByArtist,
-    totalPlays: info.playcount,
+    totalPlays: Math.max(info.playcount, history.length),
     registeredUnix: info.registered,
-    recentUts: recent.filter((t) => t.uts).map((t) => t.uts!),
+    recentUts: history.filter((t) => t.uts).slice(0, 500).map((t) => t.uts!),
     cityLng,
   });
 

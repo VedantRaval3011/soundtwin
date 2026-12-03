@@ -36,7 +36,13 @@ export function RefreshButton({ label = "Refresh my taste" }: { label?: string }
     const j = await r.json().catch(() => ({}));
     if (r.ok) {
       setState("done");
-      setMsg(`Updated · ${j.artistCount} artists · scored against ${j.scored} people`);
+      setMsg(
+        j.artistCount < 20
+          ? `Found ${j.artistCount} artists so far. We need 20 to match you, so keep listening.`
+          : j.scored === 0
+            ? `Found ${j.artistCount} artists. No one else to match with yet, so invite friends!`
+            : `Found ${j.artistCount} artists · matched against ${j.scored} people`,
+      );
       router.refresh();
     } else {
       setState("error");
