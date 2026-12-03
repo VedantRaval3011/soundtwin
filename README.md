@@ -19,7 +19,7 @@ Next.js 15 (App Router, TypeScript) + Tailwind 4 on Vercel · Supabase Postgres 
 
 ## Setup
 
-1. **Supabase** – create a project, then run the files in `supabase/migrations/` in filename order (SQL editor, or `supabase db push`). `..._init.sql` creates the tables; the five `seed_cities` parts load 24,323 cities (GeoNames, population ≥ 15,000).
+1. **Supabase** – create a project, then run the files in `supabase/migrations/` in filename order (SQL editor, or `supabase db push`). `..._init.sql` creates the tables; the five `seed_cities` parts load 24,323 cities. Easier: after deploying, open `https://<your-app>/api/admin/seed-cities?key=<CRON_SECRET>` once and the server loads the cities itself (GeoNames, population ≥ 15,000).
 2. **Last.fm** – create an API account at <https://www.last.fm/api/account/create>. Callback URL: `https://<your-app>/api/auth/lastfm/callback`.
 3. **Environment variables** – copy `.env.example` to `.env.local` (local) or add them in Vercel → Settings → Environment Variables:
 
